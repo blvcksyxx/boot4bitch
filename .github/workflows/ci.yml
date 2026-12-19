@@ -101,7 +101,11 @@ jobs:
           pacman -Qip "$package"
           bsdtar -tf "$package" >/dev/null
       - name: Check PKGBUILD metadata
-        run: su builder -c "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo" | diff -u packaging/arch/.SRCINFO -
+        run: |
+          su builder -c "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo" > "$RUNNER_TEMP/generated.SRCINFO"
+          sed -E 's/^(\s*pkgver = ).*$/\1<DYNAMIC>/' packaging/arch/.SRCINFO > "$RUNNER_TEMP/checked-in.SRCINFO"
+          sed -E 's/^(\s*pkgver = ).*$/\1<DYNAMIC>/' "$RUNNER_TEMP/generated.SRCINFO" > "$RUNNER_TEMP/generated-normalized.SRCINFO"
+          diff -u "$RUNNER_TEMP/checked-in.SRCINFO" "$RUNNER_TEMP/generated-normalized.SRCINFO"
       - uses: actions/upload-artifact@v4
         with:
           name: boot4bitch-aur-package

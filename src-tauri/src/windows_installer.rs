@@ -149,10 +149,13 @@ impl Drop for IsoMount {
             }
             #[cfg(target_os = "windows")]
             IsoMountKind::Windows(image) => {
+                let image = powershell_quote(image);
+                let command = format!(
+                    "$ErrorActionPreference='SilentlyContinue'; Dismount-DiskImage -ImagePath {image} | Out-Null"
+                );
                 let _ = Command::new("powershell.exe")
                     .args(["-NoProfile", "-NonInteractive", "-Command"])
-                    .arg("$ErrorActionPreference='SilentlyContinue'; Dismount-DiskImage -ImagePath $args[0] | Out-Null")
-                    .arg(image)
+                    .arg(command)
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status();
@@ -471,21 +474,32 @@ fn mount_iso(iso: &Path, cancellation: &CancellationToken) -> Result<IsoMount, S
     }
     #[cfg(target_os = "windows")]
     {
-        let command = "$ErrorActionPreference='Stop'; $img=Mount-DiskImage -ImagePath $args[0] -PassThru; $vol=$img | Get-Volume | Where-Object DriveLetter | Select-Object -First 1; if(-not $vol){ throw 'Mounted ISO has no filesystem drive letter' }; Write-Output ($vol.DriveLetter + ':\\')";
+        let image = powershell_quote(iso.to_string_lossy().as_ref());
+        let command = format!(
+            "$ErrorActionPreference='Stop'; $img=Mount-DiskImage -ImagePath {image} -PassThru; $vol=$img | Get-Volume | Where-Object DriveLetter | Select-Object -First 1; if(-not $vol){{ throw 'Mounted ISO has no filesystem drive letter' }}; Write-Output ($vol.DriveLetter + ':\\')"
+        );
         let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", command])
-            .arg(iso)
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(command)
             .output()
             .map_err(|error| {
                 format!("Could not mount Windows ISO with Mount-DiskImage: {error}")
             })?;
         if !output.status.success() {
-            return Err("Windows Mount-DiskImage could not mount the selected ISO".into());
+            let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            return Err(if detail.is_empty() {
+                format!("Windows Mount-DiskImage failed with {}", output.status)
+            } else {
+                format!("Windows Mount-DiskImage failed: {detail}")
+            });
         }
         if cancellation.is_cancelled() {
+            let command = format!(
+                "$ErrorActionPreference='SilentlyContinue'; Dismount-DiskImage -ImagePath {image} | Out-Null"
+            );
             let _ = Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='SilentlyContinue'; Dismount-DiskImage -ImagePath $args[0] | Out-Null"])
-                .arg(iso)
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(command)
                 .status();
             return Err("Operation cancelled".into());
         }
@@ -503,6 +517,11 @@ fn mount_iso(iso: &Path, cancellation: &CancellationToken) -> Result<IsoMount, S
         let _ = (iso, cancellation);
         Err("Windows installer media creation is supported on Linux and Windows hosts only".into())
     }
+}
+
+#[cfg(target_os = "windows")]
+fn powershell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
 }
 
 fn find_relative_case_insensitive(root: &Path, relative: &str) -> Result<Option<PathBuf>, String> {
@@ -815,6 +834,15 @@ fn hex_digest(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::fs::OpenOptions;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn powershell_paths_are_single_quoted_without_expression_expansion() {
+        assert_eq!(
+            powershell_quote("D:\\images\\win's $iso.iso"),
+            "'D:\\images\\win''s $iso.iso'"
+        );
+    }
 
     #[test]
     fn mbr_has_one_active_fat32_lba_partition_after_one_mib() {

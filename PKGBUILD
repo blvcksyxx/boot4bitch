@@ -1,6 +1,6 @@
 # Maintainer: blvcksyxx
 pkgname=boot4bitch-git
-pkgver=0.1.0.r10.g73eedca
+pkgver=0.1.0.r1.gb7c871c
 pkgrel=1
 pkgdesc='Safety-first bootable USB creator built with Rust, Tauri, and Svelte'
 arch=('x86_64')

@@ -17,6 +17,18 @@ public static class Boot4BitchIsoStreams {
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     public static extern void SHCreateStreamOnFileEx(string path, uint mode, uint attributes,
         bool create, IStream template, out IStream stream);
+
+    public static void CopyToFile(object sourceObject, string path, long bytes) {
+        IStream source = (IStream)sourceObject;
+        IStream output;
+        SHCreateStreamOnFileEx(path, 0x1001, 0x80, true, null, out output);
+        try {
+            source.CopyTo(output, bytes, IntPtr.Zero, IntPtr.Zero);
+            output.Commit(0);
+        } finally {
+            Marshal.ReleaseComObject(output);
+        }
+    }
 }
 '@
 
@@ -27,13 +39,9 @@ try {
     $filesystem.FreeMediaBlocks = 8192
     $filesystem.Root.AddTree($sourceRoot, $false)
     $result = $filesystem.CreateResultImage()
-    $outputStream = $null
-    [Boot4BitchIsoStreams]::SHCreateStreamOnFileEx($isoPath, 0x1001, 0x80, $true, $null, [ref]$outputStream)
     try {
-        $result.ImageStream.CopyTo($outputStream, [long]($result.BlockSize * $result.TotalBlocks), [IntPtr]::Zero, [IntPtr]::Zero)
-        $outputStream.Commit(0)
+        [Boot4BitchIsoStreams]::CopyToFile($result.ImageStream, $isoPath, [long]($result.BlockSize * $result.TotalBlocks))
     } finally {
-        if ($outputStream) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($outputStream) }
         if ($result) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($result) }
         if ($filesystem) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($filesystem) }
     }

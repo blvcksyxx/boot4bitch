@@ -137,7 +137,7 @@ pub fn inspect_path(path: &Path) -> std::io::Result<ImageCandidate> {
         Err(error) => Err(error),
     };
     let candidate = inspected?;
-    if candidate.kind == ImageKind::WindowsIso && candidate.validated {
+    if candidate.validated {
         return Ok(candidate);
     }
     #[cfg(target_os = "linux")]

@@ -144,7 +144,8 @@ jobs:
             gh release create "$TAG" --draft --prerelease --title "boot4bitch $TAG" --notes-file "docs/releases/$TAG.md"
           fi
           gh release upload "$TAG" release-assets/* --clobber
-          release_id=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .id)
+          release_id=$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+          test -n "$release_id"
           gh api "repos/$GH_REPO/releases/$release_id" --method PATCH -F draft=false -F prerelease=true >/dev/null
           gh release view "$TAG" --json assets,isDraft,isPrerelease \
             | jq -e '

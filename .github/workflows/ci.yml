@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+    needs: [qemu-windows-installer]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,6 +27,12 @@ jobs:
       - name: Check the Windows privileged writer
         if: runner.os == 'Windows'
         run: cargo clippy --all-targets --no-default-features --features windows-broker -- -D warnings
+      - name: Download the synthetic installer ISO
+        if: runner.os == 'Windows'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installer-smoke-iso
+          path: ${{ runner.temp }}/windows-installer-smoke
       - name: Exercise Windows-host installer creation on a virtual disk
         if: runner.os == 'Windows'
         shell: pwsh
@@ -142,3 +149,10 @@ jobs:
           targets: x86_64-unknown-uefi
       - run: sudo apt-get update && sudo apt-get install -y 7zip ovmf qemu-system-x86 wimtools xorriso
       - run: tools/qemu-windows-installer-smoke.sh
+        env:
+          BOOT4BITCH_WINDOWS_ISO_OUTPUT: ${{ runner.temp }}/windows-installer-smoke.iso
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-smoke-iso
+          path: ${{ runner.temp }}/windows-installer-smoke.iso
+          if-no-files-found: error

@@ -1,51 +1,12 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $tempRoot = Join-Path $env:RUNNER_TEMP ("boot4bitch-windows-installer-{0}" -f [guid]::NewGuid())
-$sourceRoot = Join-Path $tempRoot 'iso-tree'
-$isoPath = Join-Path $tempRoot 'installer.iso'
+$isoPath = Join-Path $env:RUNNER_TEMP 'windows-installer-smoke/windows-installer-smoke.iso'
 $diskPath = Join-Path $tempRoot 'virtual-usb.img'
-New-Item -ItemType Directory -Path (Join-Path $sourceRoot 'EFI/BOOT') -Force | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $sourceRoot 'sources') -Force | Out-Null
-Set-Content -Path (Join-Path $sourceRoot 'EFI/BOOT/BOOTX64.EFI') -Value 'synthetic EFI loader' -Encoding ascii
-Set-Content -Path (Join-Path $sourceRoot 'sources/install.wim') -Value 'synthetic installation image' -Encoding ascii
-
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
-public static class Boot4BitchIsoStreams {
-    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
-    public static extern void SHCreateStreamOnFileEx(string path, uint mode, uint attributes,
-        bool create, IStream template, out IStream stream);
-
-    public static void CopyToFile(object sourceObject, string path, long bytes) {
-        IStream source = (IStream)sourceObject;
-        IStream output;
-        SHCreateStreamOnFileEx(path, 0x1001, 0x80, true, null, out output);
-        try {
-            source.CopyTo(output, bytes, IntPtr.Zero, IntPtr.Zero);
-            output.Commit(0);
-        } finally {
-            Marshal.ReleaseComObject(output);
-        }
-    }
-}
-'@
+if (-not (Test-Path -LiteralPath $isoPath -PathType Leaf)) { throw "Missing generated ISO fixture: $isoPath" }
+New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
 try {
-    $filesystem = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
-    $filesystem.FileSystemsToCreate = 3 # ISO9660 + Joliet
-    $filesystem.VolumeName = 'BOOT4BITCH'
-    $filesystem.FreeMediaBlocks = 8192
-    $filesystem.Root.AddTree($sourceRoot, $false)
-    $result = $filesystem.CreateResultImage()
-    try {
-        [Boot4BitchIsoStreams]::CopyToFile($result.ImageStream, $isoPath, [long]($result.BlockSize * $result.TotalBlocks))
-    } finally {
-        if ($result) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($result) }
-        if ($filesystem) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($filesystem) }
-    }
-
     Push-Location $repoRoot
     try {
         cargo run --quiet -p boot4bitch --no-default-features --example windows_installer_virtual -- $isoPath $diskPath

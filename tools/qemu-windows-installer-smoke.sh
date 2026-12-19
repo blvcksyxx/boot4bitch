@@ -45,6 +45,9 @@ mkdir -p "$temp_root/iso/EFI/BOOT" "$temp_root/iso/sources"
 cp "$efi_code" "$temp_root/iso/EFI/BOOT/BOOTX64.EFI"
 printf 'Disposable Windows installer payload for UEFI smoke test\n' > "$temp_root/iso/sources/install.wim"
 xorriso -as mkisofs -iso-level 3 -J -r -o "$temp_root/windows-installer.iso" "$temp_root/iso" >/dev/null 2>&1
+if [[ -n "${BOOT4BITCH_WINDOWS_ISO_OUTPUT:-}" ]]; then
+  cp "$temp_root/windows-installer.iso" "$BOOT4BITCH_WINDOWS_ISO_OUTPUT"
+fi
 cargo run --quiet --manifest-path "$repo_root/Cargo.toml" -p boot4bitch --no-default-features --example windows_installer_virtual -- "$temp_root/windows-installer.iso" "$temp_root/windows-installer-usb.img"
 
 cp "$ovmf_vars" "$temp_root/OVMF_VARS.fd"

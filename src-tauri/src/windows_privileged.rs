@@ -34,6 +34,9 @@ use windows::{
     core::PCWSTR,
 };
 
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
+
 const HELPER_ARGUMENT: &str = "--boot4bitch-windows-write";
 const ERROR_CANCELLED: i32 = 1223;
 const MAX_REQUEST_BYTES: u64 = 16 * 1024;
@@ -129,6 +132,10 @@ where
     let mut request_file = OpenOptions::new()
         .write(true)
         .create_new(true)
+        // Keep the request immutable while the elevated child consumes it. The
+        // elevated process can open it for reading, but another medium-integrity
+        // process cannot rewrite or replace the selected target after UAC.
+        .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
         .open(&request_path)
         .map_err(|error| format!("Could not prepare the elevated disk request: {error}"))?;
     serde_json::to_writer(&mut request_file, request).map_err(|error| error.to_string())?;
@@ -247,6 +254,23 @@ fn run_request(request_path: &Path) -> Result<(), String> {
     if image_meta.file_type().is_symlink() || !image_meta.is_file() {
         return Err("Source image must be a non-symlink regular file".into());
     }
+    // Pin the source object before parsing it. Sharing only for reads prevents
+    // replacement or in-place edits between inspection, ISO mounting and copy.
+    let _pinned_image = OpenOptions::new()
+        .read(true)
+        .custom_flags(windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
+        .open(&image_path)
+        .map_err(|error| format!("Could not pin source image for safe reading: {error}"))?;
+    let pinned_meta = _pinned_image
+        .metadata()
+        .map_err(|error| format!("Could not verify opened source image: {error}"))?;
+    if !pinned_meta.is_file()
+        || pinned_meta.file_attributes() & 0x400 != 0
+        || pinned_meta.len() != image_meta.len()
+    {
+        return Err("Source image changed or is not a regular file".into());
+    }
     let image = images::inspect_path(&image_path).map_err(|error| error.to_string())?;
     crate::flash_request::verify_checksum_for_image(&request, &image)?;
     let initial_target = validate_target(&request)?;
@@ -256,14 +280,6 @@ fn run_request(request_path: &Path) -> Result<(), String> {
     // here is performed against the exclusive physical-disk handle below; a full
     // inventory refresh at this point would itself try to open the locked volumes.
     let mut target_file = open_exclusive_target(&request)?;
-    let image_meta_open = fs::symlink_metadata(&image_path)
-        .map_err(|error| format!("Source image changed while opening: {error}"))?;
-    if image_meta_open.file_type().is_symlink()
-        || image_meta_open.len() != image_meta.len()
-        || image_meta_open.file_attributes() & 0x400 != 0
-    {
-        return Err("Source image changed during validation".into());
-    }
     let mut last_progress_at = None;
     let mut last_progress_phase = None;
     let report_progress = |progress: flash::FlashProgress| {

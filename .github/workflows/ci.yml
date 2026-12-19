@@ -82,6 +82,14 @@ jobs:
           file "$artifact" | grep -F 'ELF 64-bit'
           test -x "$artifact"
           sha256sum "$artifact" > target/release/bundle/${{ matrix.bundle }}/SHA256SUMS
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$artifact" --appimage-extract >/dev/null)
+          runtime_bin="$RUNNER_TEMP/squashfs-root/usr/bin/boot4bitch"
+          test -x "$runtime_bin"
+          ldd "$runtime_bin" | tee "$RUNNER_TEMP/boot4bitch-runtime-dependencies.txt"
+          if grep -F 'not found' "$RUNNER_TEMP/boot4bitch-runtime-dependencies.txt"; then
+            echo 'AppImage runtime has unresolved shared library dependencies.' >&2
+            exit 1
+          fi
       - name: Verify package and write checksum (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -90,6 +98,14 @@ jobs:
           if (-not $artifact) { throw 'No NSIS installer package was generated.' }
           $hash = (Get-FileHash $artifact.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($artifact.Name)" | Set-Content -Encoding ascii "target/release/bundle/${{ matrix.bundle }}/SHA256SUMS"
+          $installDir = Join-Path $env:RUNNER_TEMP 'boot4bitch-runtime-smoke'
+          Start-Process -FilePath $artifact.FullName -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru | Out-Null
+          $app = Join-Path $installDir 'boot4bitch.exe'
+          if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { throw 'NSIS package did not install boot4bitch.exe.' }
+          $process = Start-Process -FilePath $app -PassThru
+          Start-Sleep -Seconds 8
+          if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { throw 'Installed application exited during its runtime dependency smoke test.' }
+          Stop-Process -Id $process.Id -Force
       - uses: actions/upload-artifact@v4
         with:
           name: boot4bitch-${{ matrix.bundle }}-${{ runner.os }}
@@ -114,6 +130,12 @@ jobs:
           test -n "$package"
           pacman -Qip "$package"
           bsdtar -tf "$package" >/dev/null
+          bsdtar -xOf "$package" usr/bin/boot4bitch > "$RUNNER_TEMP/boot4bitch-aur-bin"
+          ldd "$RUNNER_TEMP/boot4bitch-aur-bin" | tee "$RUNNER_TEMP/boot4bitch-aur-runtime-dependencies.txt"
+          if grep -F 'not found' "$RUNNER_TEMP/boot4bitch-aur-runtime-dependencies.txt"; then
+            echo 'Arch package runtime has unresolved shared library dependencies.' >&2
+            exit 1
+          fi
       - name: Check PKGBUILD metadata
         run: |
           su builder -c "cd '$GITHUB_WORKSPACE' && makepkg --printsrcinfo" > "$RUNNER_TEMP/generated.SRCINFO"

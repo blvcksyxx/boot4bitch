@@ -1,0 +1,60 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            args: --bundles appimage
+          - os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential curl file libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libwebkit2gtk-4.1-dev
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: boot4bitch ${{ github.ref_name }}
+          releaseBody: See the changelog for this release.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          find target/release/bundle -type f -name '*.AppImage' -print0 \
+            | sort -z | xargs -0 sha256sum > boot4bitch-checksums-linux.txt
+          gh release upload "$GITHUB_REF_NAME" boot4bitch-checksums-linux.txt --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $artifacts = Get-ChildItem -Path 'target/release/bundle/nsis' -Filter '*.exe' -File
+          if (-not $artifacts) { throw 'No NSIS installer artifacts were generated.' }
+          $artifacts | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii boot4bitch-checksums-windows.txt
+          gh release upload "$env:GITHUB_REF_NAME" boot4bitch-checksums-windows.txt --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

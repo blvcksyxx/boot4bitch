@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=boot4bitch
+Comment=Create bootable installation media
+Exec=boot4bitch
+Icon=boot4bitch
+Terminal=false
+Type=Application
+Categories=Utility;System;
+StartupWMClass=boot4bitch

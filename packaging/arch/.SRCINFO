@@ -1,0 +1,24 @@
+pkgbase = boot4bitch-git
+	pkgdesc = Safety-first bootable USB creator built with Rust, Tauri, and Svelte
+	pkgver = 0.1.0.r10.g73eedca
+	pkgrel = 1
+	url = https://github.com/blvcksyxx/boot4bitch
+	arch = x86_64
+	license = MIT
+	makedepends = git
+	makedepends = rust
+	makedepends = npm
+	makedepends = nodejs
+	makedepends = pkgconf
+	makedepends = librsvg
+	makedepends = openssl
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = libayatana-appindicator
+	depends = polkit
+	provides = boot4bitch
+	conflicts = boot4bitch
+	source = boot4bitch::git+https://github.com/blvcksyxx/boot4bitch.git
+	sha256sums = SKIP
+
+pkgname = boot4bitch-git

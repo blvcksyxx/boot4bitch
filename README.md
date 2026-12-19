@@ -2,7 +2,7 @@
 
 [github.com/blvcksyxx/boot4bitch](https://github.com/blvcksyxx/boot4bitch)
 
-boot4bitch is a safety-focused desktop application for preparing bootable Linux and Windows installation media. It uses Rust, Tauri 2, Svelte, and TypeScript. The repository is under active development and is **not a v1.0.0 release candidate**.
+boot4bitch is a safety-focused desktop application for preparing bootable Linux and Windows installation media. It uses Rust, Tauri 2, Svelte, and TypeScript. **v1.0.0-rc.1 is a prerelease candidate**; see its release notes for validation limits.
 
 ## Implemented
 
@@ -16,13 +16,14 @@ boot4bitch is a safety-focused desktop application for preparing bootable Linux 
 - A local Windows ISO import flow that requires the user to compare its SHA-256 with the value on Microsoft's official download page. The app does not resolve the page's temporary download URLs or download Windows ISOs.
 - Tauri flash progress and cancellation events, with the Flash button gated on a validated image, supported strategy, safe current target, matching identity/capacity, and a current flash plan.
 - English and Russian UI catalogs, theme switching, native file selection, automatic device refresh, download status, and a flash plan preview.
-- Native Linux/Windows Rust and desktop CI, frontend checks, and disposable QEMU tests for Linux raw writing and Windows installer UEFI media preparation. The Windows QEMU test exercises the generated FAT32 media and fallback EFI path with a test loader; it does not boot Windows Setup itself.
+- Native Linux/Windows Rust and desktop CI, frontend checks, and disposable QEMU tests for Linux raw writing and Windows installer UEFI media preparation. Genuine Arch Linux and Ubuntu images have booted in QEMU. The Windows QEMU test exercises generated FAT32 media and the fallback EFI path with a test loader; it does not boot Windows Setup itself.
 
-## Release blockers
+## Known validation limits
 
 - Microsoft requires the user to obtain the ISO from its official page. boot4bitch deliberately does not automate resolution of session-generated, temporary URLs; import the ISO and verify it against the official SHA-256 shown there.
-- The root `PKGBUILD` and `packaging/arch/.SRCINFO` prepare the `boot4bitch-git` AUR package; publication to the AUR remains pending.
 - Physical USB tests have not been performed. They require explicit authorization and suitable disposable hardware.
+- Actual Windows Setup boot from a genuine Microsoft ISO, including setup with a split `install.wim`, remains unverified. CI uses synthetic Windows installer media.
+- The root `PKGBUILD` and `packaging/arch/.SRCINFO` prepare the `boot4bitch-git` AUR package; publication to the AUR remains separate from this GitHub release.
 
 See [the compatibility matrix](docs/compatibility.md), [architecture and safety notes](docs/architecture.md), and [manual test checklist](docs/manual-testing.md).
 

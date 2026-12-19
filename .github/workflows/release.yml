@@ -8,16 +8,9 @@ permissions:
   contents: write
 
 jobs:
-  bundle:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            args: --bundles appimage
-          - os: windows-latest
-            args: --bundles nsis
-    runs-on: ${{ matrix.os }}
+  linux-appimage:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -25,36 +18,142 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential curl file libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libwebkit2gtk-4.1-dev
+      - run: sudo apt-get update && sudo apt-get install -y build-essential curl file libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libwebkit2gtk-4.1-dev
       - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: boot4bitch ${{ github.ref_name }}
-          releaseBody: See the changelog for this release.
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
-      - if: runner.os == 'Linux'
+      - name: Build Linux AppImage
+        run: npm run tauri build -- --bundles appimage
+      - name: Verify package and checksum
         shell: bash
         run: |
-          find target/release/bundle -type f -name '*.AppImage' -print0 \
-            | sort -z | xargs -0 sha256sum > boot4bitch-checksums-linux.txt
-          gh release upload "$GITHUB_REF_NAME" boot4bitch-checksums-linux.txt --clobber
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - if: runner.os == 'Windows'
+          set -euo pipefail
+          mapfile -d '' packages < <(find target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' -print0)
+          test "${#packages[@]}" -eq 1
+          file "${packages[0]}" | grep -F 'ELF 64-bit'
+          test -x "${packages[0]}"
+          mkdir -p release-assets
+          cp "${packages[0]}" release-assets/
+          (cd release-assets && sha256sum "$(basename "${packages[0]}")" > boot4bitch-checksums-linux.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: release-assets/*
+          if-no-files-found: error
+
+  windows-nsis:
+    name: Windows NSIS installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build Windows NSIS installer
+        run: npm run tauri build -- --bundles nsis
+      - name: Verify package and checksum
         shell: pwsh
         run: |
-          $artifacts = Get-ChildItem -Path 'target/release/bundle/nsis' -Filter '*.exe' -File
-          if (-not $artifacts) { throw 'No NSIS installer artifacts were generated.' }
-          $artifacts | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Encoding ascii boot4bitch-checksums-windows.txt
-          gh release upload "$env:GITHUB_REF_NAME" boot4bitch-checksums-windows.txt --clobber
+          $packages = @(Get-ChildItem -Path 'target/release/bundle/nsis' -Filter '*.exe' -File)
+          if ($packages.Count -ne 1) { throw "Expected exactly one NSIS installer; found $($packages.Count)." }
+          New-Item -ItemType Directory -Path release-assets | Out-Null
+          Copy-Item $packages[0].FullName release-assets/
+          $hash = (Get-FileHash "release-assets/$($packages[0].Name)" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($packages[0].Name)" | Set-Content -Encoding ascii release-assets/boot4bitch-checksums-windows.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: release-assets/*
+          if-no-files-found: error
+
+  arch-package:
+    name: Arch Linux package
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install package build dependencies
+        run: pacman -Syu --noconfirm --needed git rust npm nodejs webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg openssl pkgconf polkit
+      - uses: actions/checkout@v4
+      - name: Build release package as an unprivileged user
+        env:
+          BOOT4BITCH_RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          useradd --create-home builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -c "cd '$GITHUB_WORKSPACE' && BOOT4BITCH_RELEASE_TAG='$BOOT4BITCH_RELEASE_TAG' makepkg --noconfirm --nodeps"
+          package=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'boot4bitch-*.pkg.tar.zst' ! -name '*-debug-*.pkg.tar.zst' -print -quit)
+          test -n "$package"
+          pacman -Qip "$package"
+          bsdtar -tf "$package" >/dev/null
+          mkdir -p "$GITHUB_WORKSPACE/release-assets"
+          cp "$package" "$GITHUB_WORKSPACE/release-assets/"
+          cd "$GITHUB_WORKSPACE/release-assets"
+          sha256sum "$(basename "$package")" > boot4bitch-checksums-arch.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-release
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-prerelease:
+    name: Verify assets and publish prerelease
+    needs: [linux-appimage, windows-nsis, arch-package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-release'
+          path: release-assets
+          merge-multiple: true
+      - name: Validate package set and all SHA-256 manifests
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          expected_version=${TAG#v}
+          test "$(node -p 'require("./package.json").version')" = "$expected_version"
+          test "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "boot4bitch") | .version')" = "$expected_version"
+          test "$(jq -r '.version' src-tauri/tauri.conf.json)" = "$expected_version"
+          test -s "docs/releases/$TAG.md"
+          shopt -s nullglob
+          appimages=(release-assets/*.AppImage)
+          installers=(release-assets/*.exe)
+          arch_packages=(release-assets/*.pkg.tar.zst)
+          test "${#appimages[@]}" -eq 1
+          test "${#installers[@]}" -eq 1
+          test "${#arch_packages[@]}" -eq 1
+          for manifest in release-assets/boot4bitch-checksums-{linux,windows,arch}.txt; do
+            test -s "$manifest"
+            (cd release-assets && sha256sum --check "$(basename "$manifest")")
+          done
+          cat release-assets/boot4bitch-checksums-{linux,windows,arch}.txt > release-assets/boot4bitch-checksums.txt
+          (cd release-assets && sha256sum --check boot4bitch-checksums.txt)
+      - name: Create or refresh draft, upload and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --prerelease --title "boot4bitch $TAG" --notes-file "docs/releases/$TAG.md"
+          fi
+          gh release upload "$TAG" release-assets/* --clobber
+          release_id=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .id)
+          gh api "repos/$GH_REPO/releases/$release_id" --method PATCH -F draft=false -F prerelease=true >/dev/null
+          gh release view "$TAG" --json assets,isDraft,isPrerelease \
+            | jq -e '
+              .isDraft == false and .isPrerelease == true and
+              ([.assets[].name] | any(endswith(".AppImage"))) and
+              ([.assets[].name] | any(endswith(".exe"))) and
+              ([.assets[].name] | any(endswith(".pkg.tar.zst"))) and
+              ([.assets[].name] | any(. == "boot4bitch-checksums.txt")) and
+              ([.assets[].name] | any(. == "boot4bitch-checksums-linux.txt")) and
+              ([.assets[].name] | any(. == "boot4bitch-checksums-windows.txt")) and
+              ([.assets[].name] | any(. == "boot4bitch-checksums-arch.txt"))
+            ' >/dev/null

@@ -1,21 +1,34 @@
 # Maintainer: blvcksyxx
-pkgname=boot4bitch-git
-pkgver=0.1.0.r1.gb7c871c
+if [[ -n ${BOOT4BITCH_RELEASE_TAG:-} ]]; then
+  pkgname=boot4bitch
+  pkgver=${BOOT4BITCH_RELEASE_TAG#v}
+  pkgver=${pkgver//-/_}
+  source=("boot4bitch::git+https://github.com/blvcksyxx/boot4bitch.git#tag=${BOOT4BITCH_RELEASE_TAG}")
+else
+  pkgname=boot4bitch-git
+  pkgver=1.0.0.r1.g1ed37d8
+  source=("boot4bitch::git+https://github.com/blvcksyxx/boot4bitch.git")
+fi
 pkgrel=1
 pkgdesc='Safety-first bootable USB creator built with Rust, Tauri, and Svelte'
 arch=('x86_64')
 url='https://github.com/blvcksyxx/boot4bitch'
 license=('MIT')
-provides=('boot4bitch')
-conflicts=('boot4bitch')
+if [[ -z ${BOOT4BITCH_RELEASE_TAG:-} ]]; then
+  provides=('boot4bitch')
+  conflicts=('boot4bitch')
+fi
 depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'polkit')
 makedepends=('git' 'rust' 'npm' 'nodejs' 'pkgconf' 'librsvg' 'openssl')
-source=("boot4bitch::git+https://github.com/blvcksyxx/boot4bitch.git")
 sha256sums=('SKIP')
 
 pkgver() {
   cd "$srcdir/boot4bitch"
-  printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  if [[ -n ${BOOT4BITCH_RELEASE_TAG:-} ]]; then
+    printf '%s' "${BOOT4BITCH_RELEASE_TAG#v}" | tr '-' '_'
+  else
+    printf '1.0.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  fi
 }
 
 build() {

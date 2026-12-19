@@ -1,6 +1,6 @@
 pkgbase = boot4bitch-git
 	pkgdesc = Safety-first bootable USB creator built with Rust, Tauri, and Svelte
-	pkgver = 0.1.0.r1.gb7c871c
+	pkgver = 1.0.0.r1.g1ed37d8
 	pkgrel = 1
 	url = https://github.com/blvcksyxx/boot4bitch
 	arch = x86_64

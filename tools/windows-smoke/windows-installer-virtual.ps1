@@ -53,7 +53,25 @@ try {
     } finally {
         Pop-Location
     }
+
+    $captureRoot = Join-Path $tempRoot 'wim-capture'
+    $splitRoot = Join-Path $tempRoot 'wim-parts'
+    New-Item -ItemType Directory -Path $captureRoot, $splitRoot -Force | Out-Null
+    $randomPayload = New-Object byte[] (8 * 1024 * 1024)
+    $random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $random.GetBytes($randomPayload) } finally { $random.Dispose() }
+    [System.IO.File]::WriteAllBytes((Join-Path $captureRoot 'payload.bin'), $randomPayload)
+    $testWim = Join-Path $tempRoot 'split-test.wim'
+    & dism.exe /English /Capture-Image "/ImageFile:$testWim" "/CaptureDir:$captureRoot" /Name:Smoke /Compress:none /CheckIntegrity
+    if ($LASTEXITCODE -ne 0) { throw "DISM could not create the split-test image ($LASTEXITCODE)." }
+    $swmPath = Join-Path $splitRoot 'install.swm'
+    & dism.exe /English /Split-Image "/ImageFile:$testWim" "/SWMFile:$swmPath" /FileSize:1 /CheckIntegrity
+    if ($LASTEXITCODE -ne 0) { throw "DISM could not split the test WIM ($LASTEXITCODE)." }
+    if (@(Get-ChildItem -LiteralPath $splitRoot -Filter 'install*.swm' -File).Count -lt 2) {
+        throw 'DISM did not produce multiple split-WIM parts.'
+    }
     Write-Output 'Windows Mount-DiskImage extraction and FAT32 virtual-disk creation passed.'
+    Write-Output 'DISM split a valid test WIM into multiple SWM parts.'
 } finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -16,6 +16,7 @@ trap cleanup EXIT
 for tool in 7z xorriso qemu-system-x86_64; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
+command -v wimlib-imagex >/dev/null || { echo 'Missing required tool: wimlib-imagex (wimtools package)' >&2; exit 2; }
 
 efi_code="$repo_root/tools/efi-smoke/target/x86_64-unknown-uefi/release/BOOTX64.efi"
 if [[ ! -f "$efi_code" ]]; then
@@ -80,3 +81,13 @@ if [[ "$booted" != true ]]; then
   exit 1
 fi
 echo 'Disposable FAT32 installer media reached the UEFI fallback loader and exposed install.wim.'
+
+# Exercise the same supported Linux WIM split tool with a real, small WIM and a
+# small part limit so CI verifies split output without creating multi-gigabyte data.
+mkdir -p "$temp_root/wim-source" "$temp_root/wim-parts"
+dd if=/dev/urandom of="$temp_root/wim-source/payload.bin" bs=1M count=8 status=none
+wimlib-imagex capture "$temp_root/wim-source" "$temp_root/split-test.wim" smoke --compress=none --check
+wimlib-imagex split "$temp_root/split-test.wim" "$temp_root/wim-parts/install.swm" 1 --check
+test -f "$temp_root/wim-parts/install.swm"
+test -f "$temp_root/wim-parts/install2.swm"
+echo 'wimlib-imagex split produced multiple verified FAT32-sized SWM parts.'

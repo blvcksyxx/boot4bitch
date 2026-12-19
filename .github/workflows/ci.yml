@@ -140,5 +140,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-uefi
-      - run: sudo apt-get update && sudo apt-get install -y 7zip ovmf qemu-system-x86 xorriso
+      - run: sudo apt-get update && sudo apt-get install -y 7zip ovmf qemu-system-x86 wimtools xorriso
       - run: tools/qemu-windows-installer-smoke.sh

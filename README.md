@@ -46,7 +46,7 @@ The QEMU smoke test additionally requires `qemu-system-x86_64`, `ripgrep`, GRUB 
 tools/qemu-boot-smoke.sh
 ```
 
-The Windows installer media smoke test requires `7z`, `xorriso`, QEMU, OVMF, and the `x86_64-unknown-uefi` Rust target. It creates a synthetic installer ISO and a disposable file-backed USB image:
+The Windows installer media smoke test requires `7z`, `wimlib-imagex`, `xorriso`, QEMU, OVMF, and the `x86_64-unknown-uefi` Rust target. It creates a synthetic installer ISO, a disposable file-backed USB image, and verifies `.swm` splitting with a small valid WIM:
 
 ```sh
 rustup target add x86_64-unknown-uefi

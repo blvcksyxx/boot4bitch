@@ -38,7 +38,7 @@ pub(crate) fn inspect_windows_iso_tree(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .max();
-    if efi.is_some() || install_image_bytes.is_some() {
+    if install_image_bytes.is_some() {
         Ok(Some(crate::images::WindowsIsoAnalysis {
             install_image_bytes,
             supports_uefi: efi.is_some(),

@@ -254,7 +254,7 @@ fn inspect_windows_iso_with_7zip(path: &Path) -> std::io::Result<Option<WindowsI
     if saw_entry {
         finish(&mut analysis, &entry_path, entry_size, entry_is_folder);
     }
-    if analysis.supports_uefi || analysis.install_image_bytes.is_some() {
+    if analysis.install_image_bytes.is_some() {
         Ok(Some(analysis))
     } else {
         Ok(None)

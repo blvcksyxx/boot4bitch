@@ -26,6 +26,10 @@ jobs:
       - name: Check the Windows privileged writer
         if: runner.os == 'Windows'
         run: cargo clippy --all-targets --no-default-features --features windows-broker -- -D warnings
+      - name: Exercise Windows-host installer creation on a virtual disk
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: tools/windows-smoke/windows-installer-virtual.ps1
 
   frontend:
     name: Frontend

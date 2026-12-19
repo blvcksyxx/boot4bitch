@@ -405,10 +405,22 @@ mod tests {
     }
 
     #[test]
-    fn mounted_or_ambiguous_windows_drives_are_never_offered() {
+    fn only_positive_external_usb_identity_can_be_offered() {
         let mounted = std::collections::HashSet::from([4]);
-        assert!(matches!(
+        assert_eq!(
             classify_safety(4, 8_000_000_000, Some(0), Some(&mounted), true, true, true),
+            SafetyState::RemovableMountedNeedsConfirmation
+        );
+        assert!(matches!(
+            classify_safety(
+                0,
+                128_000_000_000,
+                Some(0),
+                Some(&mounted),
+                false,
+                false,
+                true
+            ),
             SafetyState::Protected { .. }
         ));
         assert!(matches!(
@@ -417,10 +429,6 @@ mod tests {
         ));
         assert!(matches!(
             classify_safety(4, 8_000_000_000, Some(0), None, true, true, true),
-            SafetyState::Protected { .. }
-        ));
-        assert!(matches!(
-            classify_safety(4, 8_000_000_000, Some(0), Some(&mounted), true, true, true),
             SafetyState::Protected { .. }
         ));
         assert_eq!(

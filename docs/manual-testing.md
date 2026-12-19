@@ -48,4 +48,9 @@ Physical-media tests are destructive and have not been performed. Run this check
 
 ## Current validation status
 
-CI uses disposable virtual disks. It covers Linux image bootability and Windows-style FAT32/UEFI file layout, but the latter uses a synthetic installer payload. Neither CI nor previous development work has booted Windows Setup from a genuine Microsoft ISO on physical USB. A genuine ISO is required before claiming Windows Setup compatibility. Physical testing requires operator authorization for the specific USB device and test.
+The following genuine Linux images were checked against their publishers' SHA-256 values, written through the shared raw image writer to disposable virtual USB disk files, readback-verified, and booted with QEMU/OVMF:
+
+- Arch Linux `2026.12.01` — `f8afaefe7db7f33017f6b510526f565867b4482977c68e8b2d3b6471f274f468`; boot reached the Arch live initramfs and mounted its root image. [Official Arch download page](https://archlinux.org/download/).
+- Ubuntu Server `26.04.1` — `cc8a95cde20f6ced61a322420de00f10cc3c90ced545daa46cb9c1a117f1d927`; boot reached the live installer environment and initialized its live session. [Official Ubuntu 26.04 release files](https://releases.ubuntu.com/26.04/).
+
+CI additionally covers disposable Linux ISO/IMG boot paths, Windows-style FAT32/UEFI installer layout, and WIM splitting. Its Windows installer image is synthetic. A genuine Microsoft ISO was not available for this validation, so actual Windows Setup boot and splitting against a genuine ISO remain unverified. Physical USB validation has not been performed and requires operator authorization for the specific device and test.

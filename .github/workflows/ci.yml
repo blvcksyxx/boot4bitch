@@ -126,7 +126,7 @@ jobs:
           useradd --create-home builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
           su builder -c "cd '$GITHUB_WORKSPACE' && makepkg --noconfirm --nodeps"
-          package=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -name '*.pkg.tar.zst' -print -quit)
+          package=$(find "$GITHUB_WORKSPACE" -maxdepth 1 -type f -name 'boot4bitch-git-*.pkg.tar.zst' ! -name '*-debug-*.pkg.tar.zst' -print -quit)
           test -n "$package"
           pacman -Qip "$package"
           bsdtar -tf "$package" >/dev/null

@@ -22,7 +22,9 @@ build() {
   cd "$srcdir/boot4bitch"
   npm ci
   npm run build
-  cargo build --release --locked --bin boot4bitch
+  # GCC LTO objects from makepkg's CFLAGS cannot be linked by rustc's lld,
+  # which the ring C build uses for its static crypto library.
+  CFLAGS="${CFLAGS//-flto=auto/} -fno-lto" cargo build --release --locked --bin boot4bitch
 }
 
 package() {

@@ -23,6 +23,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
       - run: cargo test --workspace --no-default-features
+      - name: Check the Windows privileged writer
+        if: runner.os == 'Windows'
+        run: cargo clippy --all-targets --no-default-features --features windows-broker -- -D warnings
 
   frontend:
     name: Frontend
@@ -124,3 +127,14 @@ jobs:
       - run: tools/qemu-boot-smoke.sh
         env:
           BOOT4BITCH_TEST_KERNEL: ${{ runner.temp }}/boot4bitch-test-vmlinuz
+
+  qemu-windows-installer:
+    name: Windows installer USB UEFI bootability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-uefi
+      - run: sudo apt-get update && sudo apt-get install -y 7zip ovmf qemu-system-x86 xorriso
+      - run: tools/qemu-windows-installer-smoke.sh

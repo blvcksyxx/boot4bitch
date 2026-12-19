@@ -1,4 +1,6 @@
 use crate::downloads::{self, DownloadCancellation, DownloadProgress};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::flash_request::FlashRequest;
 #[cfg(target_os = "linux")]
 use serde::Deserialize;
 use serde::Serialize;
@@ -12,7 +14,7 @@ use tauri::Emitter;
 struct DownloadState(Arc<Mutex<HashMap<String, DownloadCancellation>>>);
 
 #[derive(Clone, Default)]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 struct FlashState(Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>);
 
 #[derive(Debug, Clone, Serialize)]
@@ -25,7 +27,7 @@ struct DownloadEvent {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[serde(rename_all = "camelCase")]
 struct FlashEvent {
     target_id: String,
@@ -36,17 +38,6 @@ struct FlashEvent {
     eta_seconds: Option<u64>,
     sha256: Option<String>,
     error: Option<String>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[cfg(target_os = "linux")]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FlashRequest {
-    target_id: String,
-    target_identity: String,
-    target_capacity_bytes: u64,
-    image_path: String,
-    confirmation: String,
 }
 
 #[tauri::command]
@@ -157,7 +148,7 @@ fn cancel_download(
 }
 
 #[tauri::command]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn start_flash(
     app: tauri::AppHandle,
     state: tauri::State<'_, FlashState>,
@@ -206,7 +197,7 @@ async fn start_flash(
 }
 
 #[tauri::command]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn cancel_flash(state: tauri::State<'_, FlashState>, target_id: String) -> Result<(), String> {
     let active = state
         .0
@@ -219,10 +210,11 @@ fn cancel_flash(state: tauri::State<'_, FlashState>, target_id: String) -> Resul
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn validate_flash_request(request: &FlashRequest) -> Result<(), String> {
     let image = crate::images::inspect_path(std::path::Path::new(&request.image_path))
         .map_err(|error| error.to_string())?;
+    crate::flash_request::verify_checksum_for_image(request, &image)?;
     let target = crate::devices::enumerate()
         .map_err(|error| error.to_string())?
         .into_iter()
@@ -384,6 +376,70 @@ fn run_privileged_flash(
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn run_privileged_flash(
+    app: &tauri::AppHandle,
+    request: &FlashRequest,
+    cancellation: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    crate::windows_privileged::run_elevated(request, cancellation, |message| match message {
+        crate::windows_privileged::HelperMessage::Progress {
+            phase,
+            bytes_done,
+            total_bytes,
+            bytes_per_second,
+            eta_seconds,
+        } => {
+            let _ = app.emit(
+                "flash-progress",
+                FlashEvent {
+                    target_id: request.target_id.clone(),
+                    phase: Some(phase),
+                    bytes_done: Some(bytes_done),
+                    total_bytes: Some(total_bytes),
+                    bytes_per_second: Some(bytes_per_second),
+                    eta_seconds: Some(eta_seconds),
+                    sha256: None,
+                    error: None,
+                },
+            );
+        }
+        crate::windows_privileged::HelperMessage::Complete {
+            bytes_written,
+            sha256,
+        } => {
+            let _ = app.emit(
+                "flash-complete",
+                FlashEvent {
+                    target_id: request.target_id.clone(),
+                    phase: Some("complete".into()),
+                    bytes_done: Some(bytes_written),
+                    total_bytes: Some(bytes_written),
+                    bytes_per_second: None,
+                    eta_seconds: Some(0),
+                    sha256: Some(sha256),
+                    error: None,
+                },
+            );
+        }
+        crate::windows_privileged::HelperMessage::Failed { message } => {
+            let _ = app.emit(
+                "flash-failed",
+                FlashEvent {
+                    target_id: request.target_id.clone(),
+                    phase: None,
+                    bytes_done: None,
+                    total_bytes: None,
+                    bytes_per_second: None,
+                    eta_seconds: None,
+                    sha256: None,
+                    error: Some(message),
+                },
+            );
+        }
+    })
+}
+
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
@@ -395,6 +451,7 @@ pub fn run() {
                 crate::ipc::list_devices,
                 crate::ipc::inspect_image,
                 crate::ipc::plan_flash,
+                crate::ipc::verify_windows_iso_sha256,
                 download_catalog,
                 start_download,
                 cancel_download,
@@ -404,7 +461,27 @@ pub fn run() {
             .run(tauri::generate_context!())
             .expect("failed to run boot4bitch");
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        tauri::Builder::default()
+            .plugin(tauri_plugin_dialog::init())
+            .manage(DownloadState::default())
+            .manage(FlashState::default())
+            .invoke_handler(tauri::generate_handler![
+                crate::ipc::list_devices,
+                crate::ipc::inspect_image,
+                crate::ipc::plan_flash,
+                crate::ipc::verify_windows_iso_sha256,
+                download_catalog,
+                start_download,
+                cancel_download,
+                start_flash,
+                cancel_flash
+            ])
+            .run(tauri::generate_context!())
+            .expect("failed to run boot4bitch");
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         tauri::Builder::default()
             .plugin(tauri_plugin_dialog::init())
@@ -413,6 +490,7 @@ pub fn run() {
                 crate::ipc::list_devices,
                 crate::ipc::inspect_image,
                 crate::ipc::plan_flash,
+                crate::ipc::verify_windows_iso_sha256,
                 download_catalog,
                 start_download,
                 cancel_download

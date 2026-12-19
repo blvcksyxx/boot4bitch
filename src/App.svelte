@@ -8,6 +8,8 @@
 
   let selectedFile = $state('');
   let imageInfo = $state<ImageInfo | null>(null);
+  let expectedWindowsSha256 = $state('');
+  let verifiedWindowsSha256 = $state('');
   let flashPlan = $state<FlashPlanInfo | null>(null);
   let devices = $state<DeviceInfo[]>([]);
   let selectedDevice = $state('');
@@ -67,15 +69,16 @@
   const selectedTarget = $derived(devices.find((device) => device.id === selectedDevice) ?? null);
   const desktop = isTauri();
   const expectedFlashConfirmation = $derived(selectedTarget ? `${selectedTarget.model} (${selectedTarget.capacityBytes})` : '');
+  const windowsChecksumReady = $derived(imageInfo?.kind !== 'windows_iso' || verifiedWindowsSha256 === expectedWindowsSha256.trim().toLowerCase());
   const flashPercent = $derived(flashProgress?.bytesDone && flashProgress.totalBytes ? Math.min(100, Math.floor(flashProgress.bytesDone * 100 / flashProgress.totalBytes)) : 0);
   const flashReady = $derived(
-    desktop && !flashActive && !!imageInfo?.writable && imageInfo.validated &&
+    desktop && !flashActive && !!imageInfo?.writable && imageInfo.validated && windowsChecksumReady &&
     !!selectedTarget?.safeToOffer && !!flashPlan &&
     flashPlan.targetId === selectedTarget.id &&
     flashPlan.targetIdentity === selectedTarget.identity &&
     flashPlan.targetCapacityBytes === selectedTarget.capacityBytes &&
     flashPlan.imageBytes === imageInfo.sizeBytes &&
-    ['raw_hybrid_iso', 'raw_disk_image'].includes(flashPlan.strategy)
+    ['raw_hybrid_iso', 'raw_disk_image', 'windows_installer_fat32'].includes(flashPlan.strategy)
   );
 
   onMount(() => {
@@ -142,6 +145,8 @@
     const input = event.currentTarget as HTMLInputElement;
     selectedFile = input.files?.[0]?.name ?? '';
     imageInfo = null;
+    expectedWindowsSha256 = '';
+    verifiedWindowsSha256 = '';
   }
 
   async function browseImage() {
@@ -157,7 +162,24 @@
       });
       if (typeof path !== 'string') return;
       imageInfo = await invoke<ImageInfo>('inspect_image', { path });
+      expectedWindowsSha256 = '';
+      verifiedWindowsSha256 = '';
       selectedFile = imageInfo.fileName;
+      await updateFlashPlan();
+    } catch (error) {
+      appError = String(error);
+    }
+  }
+
+  async function verifyWindowsIso() {
+    if (!desktop || !imageInfo || imageInfo.kind !== 'windows_iso') return;
+    verifiedWindowsSha256 = '';
+    appError = '';
+    try {
+      verifiedWindowsSha256 = await invoke<string>('verify_windows_iso_sha256', {
+        path: imageInfo.path,
+        expectedSha256: expectedWindowsSha256.trim()
+      });
       await updateFlashPlan();
     } catch (error) {
       appError = String(error);
@@ -198,7 +220,7 @@
 
   async function confirmFlash() {
     appError = '';
-    if (!desktop || !imageInfo?.writable || !imageInfo.validated || !flashPlan || !selectedTarget) return;
+    if (!desktop || !imageInfo?.writable || !imageInfo.validated || !windowsChecksumReady || !flashPlan || !selectedTarget) return;
     if (flashConfirmation !== expectedFlashConfirmation) {
       appError = strings.confirmationMismatch;
       return;
@@ -208,7 +230,8 @@
       targetIdentity: flashPlan.targetIdentity,
       targetCapacityBytes: flashPlan.targetCapacityBytes,
       imagePath: imageInfo.path,
-      confirmation: flashConfirmation
+      confirmation: flashConfirmation,
+      expectedSha256: imageInfo.kind === 'windows_iso' ? verifiedWindowsSha256 : null
     };
     showFlashConfirm = false;
     flashActive = true;
@@ -321,6 +344,14 @@
         </button>
         {#if imageInfo}
           <div class="image-meta" role="status"><span>{formatBytes(imageInfo.sizeBytes)}</span><span>{imageInfo.kind.replaceAll('_', ' ')}</span><span>{imageInfo.validated ? strings.validated : strings.needsValidation}</span>{#if imageInfo.windowsImageBytes}<span>{strings.windowsImageSize}: {formatBytes(imageInfo.windowsImageBytes)}</span>{/if}</div>
+          {#if imageInfo.kind === 'windows_iso'}
+            <div class="checksum-panel">
+              <p>{strings.microsoftIsoHelp} <a href="https://www.microsoft.com/en-us/software-download/windows11" target="_blank" rel="noreferrer">{strings.microsoftDownloadPage}</a></p>
+              <label>{strings.expectedSha256}<input bind:value={expectedWindowsSha256} spellcheck="false" autocomplete="off" maxlength="64" oninput={() => verifiedWindowsSha256 = ''} /></label>
+              <button class="download-button secondary" disabled={expectedWindowsSha256.trim().length !== 64 || flashActive} onclick={verifyWindowsIso}>{strings.verifyIso}</button>
+              {#if verifiedWindowsSha256}<p class="download-state success">{strings.downloadComplete}: {verifiedWindowsSha256}</p>{/if}
+            </div>
+          {/if}
         {/if}
       </div>
 

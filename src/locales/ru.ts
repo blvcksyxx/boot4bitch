@@ -13,7 +13,7 @@ export const ru = {
   target: 'Целевой накопитель', checking: 'Поиск подключённых накопителей…', browserOnly: 'Откройте приложение, чтобы обнаружить USB-накопители.',
   noDevices: 'Поддерживаемые накопители не найдены.', noEligible: 'Подходящие накопители не найдены', selectDevice: 'Выберите съёмный накопитель',
   protectedHint: 'Внутренние, смонтированные и неоднозначные устройства защищены.', protected: 'Защищённые накопители',
-  imageLimit: 'Выберите проверенный гибридный Linux ISO или raw-образ диска. Подготовка установочных USB с Windows пока недоступна.',
+  imageLimit: 'Выберите проверенный гибридный Linux ISO, установочный ISO Windows или raw-образ диска.',
   planSafety: 'Потребуется системное разрешение. boot4bitch повторно проверит накопитель и проверит записанные данные.',
   flash: 'Записать на накопитель', safe: 'БЕЗОПАСНОСТЬ ПРЕЖДЕ ВСЕГО', platforms: 'LINUX · WINDOWS', status: 'РАННЯЯ РАЗРАБОТКА',
   unknownSize: 'Размер неизвестен', validated: 'Проверен', needsValidation: 'Требуется проверка',
@@ -21,6 +21,9 @@ export const ru = {
   downloadProgress: 'Загрузка', verifyingDownload: 'Проверка SHA-256', downloadComplete: 'Загрузка проверена',
   downloadError: 'Ошибка загрузки', saveImage: 'Сохранить образ', downloadsNotDesktop: 'Загрузка доступна в настольном приложении.',
   officialSource: 'Официальный источник',
+  microsoftIsoHelp: 'Скачайте ISO и опубликованный SHA-256 на сайте Microsoft. Ссылки создаёт сама страница Microsoft; boot4bitch не автоматизирует их получение.',
+  microsoftDownloadPage: 'Страница загрузки Windows 11 Microsoft',
+  expectedSha256: 'Официальный SHA-256 ISO', verifyIso: 'Проверить ISO',
   planReady: 'Автоматический план:',
   bios: 'BIOS', uefi: 'UEFI',
 } as const;

@@ -4,12 +4,19 @@ pub mod devices;
 #[cfg(feature = "desktop")]
 pub mod downloads;
 pub mod flash;
+pub mod flash_request;
 pub mod images;
 #[cfg(feature = "desktop")]
 pub mod ipc;
 pub mod planner;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 pub mod privileged;
+pub mod windows_installer;
+#[cfg(all(
+    target_os = "windows",
+    any(feature = "desktop", feature = "windows-broker")
+))]
+pub mod windows_privileged;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Boot4BitchError {

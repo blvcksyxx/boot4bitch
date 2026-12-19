@@ -4,6 +4,7 @@ use crate::{devices, images};
 pub enum FlashStrategy {
     RawHybridIso,
     RawDiskImage,
+    WindowsInstallerFat32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,19 +59,23 @@ pub fn plan_flash(
             "Device identity could not be validated".into(),
         ));
     }
-    if image.size_bytes > target.capacity_bytes {
+    let minimum_target_bytes = if image.kind == images::ImageKind::WindowsIso {
+        image.size_bytes.saturating_add(64 * 1024 * 1024)
+    } else {
+        image.size_bytes
+    };
+    if minimum_target_bytes > target.capacity_bytes {
         return Err(PlanError::TargetTooSmall {
-            image_bytes: image.size_bytes,
+            image_bytes: minimum_target_bytes,
             target_bytes: target.capacity_bytes,
         });
     }
     let strategy = match image.kind {
         images::ImageKind::LinuxHybridIso if image.validated => FlashStrategy::RawHybridIso,
         images::ImageKind::RawImageCandidate if image.validated => FlashStrategy::RawDiskImage,
+        images::ImageKind::WindowsIso if image.validated => FlashStrategy::WindowsInstallerFat32,
         images::ImageKind::WindowsIso => {
-            return Err(PlanError::UnsupportedImage(
-                "Windows installer media creation requires the Windows filesystem and WIM strategy, which is not implemented yet.".into(),
-            ));
+            return Err(PlanError::ImageNotValidated(image.explanation.clone()));
         }
         images::ImageKind::LinuxHybridIso | images::ImageKind::RawImageCandidate => {
             return Err(PlanError::ImageNotValidated(image.explanation.clone()));
@@ -86,7 +91,7 @@ pub fn plan_flash(
         target_identity: target.identity.clone(),
         requires_unmount: target.safety == devices::SafetyState::RemovableMountedNeedsConfirmation,
         target_capacity_bytes: target.capacity_bytes,
-        supports_bios: image.supports_bios,
+        supports_bios: image.supports_bios && strategy != FlashStrategy::WindowsInstallerFat32,
         supports_uefi: image.supports_uefi,
         confirmation_required: true,
     })
@@ -150,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_iso_is_rejected_until_a_windows_strategy_exists() {
+    fn validated_windows_installer_iso_selects_fat32_strategy() {
         let image = images::ImageCandidate {
             path: "windows.iso".into(),
             kind: images::ImageKind::WindowsIso,
@@ -165,9 +170,9 @@ mod tests {
             devices::SafetyState::RemovableNeedsConfirmation,
             8_000_000_000,
         );
-        assert!(matches!(
-            plan_flash(&image, &target),
-            Err(PlanError::UnsupportedImage(_))
-        ));
+        assert_eq!(
+            plan_flash(&image, &target).unwrap().strategy,
+            FlashStrategy::WindowsInstallerFat32
+        );
     }
 }

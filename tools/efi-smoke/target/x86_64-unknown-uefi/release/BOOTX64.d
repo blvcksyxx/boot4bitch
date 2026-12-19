@@ -1,0 +1,1 @@
+/home/blvcksyxx/Documents/Codex/2026-12-19/files-mentioned-by-the-user-logo/tools/efi-smoke/target/x86_64-unknown-uefi/release/BOOTX64.efi: /home/blvcksyxx/Documents/Codex/2026-12-19/files-mentioned-by-the-user-logo/tools/efi-smoke/src/main.rs

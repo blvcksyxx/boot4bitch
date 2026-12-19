@@ -39,6 +39,8 @@ struct IsoAnalysis {
     supports_bios: bool,
     supports_uefi: bool,
     windows_image_bytes: Option<u64>,
+    windows_supports_uefi: bool,
+    windows_supports_bios: bool,
 }
 
 pub fn inspect_path(path: &Path) -> std::io::Result<ImageCandidate> {
@@ -84,15 +86,24 @@ pub fn inspect_path(path: &Path) -> std::io::Result<ImageCandidate> {
     }
 
     let mut file = File::open(path)?;
-    match inspect_iso(&mut file, metadata.len()) {
-        Ok(analysis) if analysis.has_windows_marker => Ok(candidate(
-            path,
-            metadata.len(),
-            ImageKind::WindowsIso,
-            false,
-            analysis,
-            "Windows installation image detected. A Windows-aware filesystem and boot strategy is required.",
-        )),
+    let inspected = match inspect_iso(&mut file, metadata.len()) {
+        Ok(analysis) if analysis.has_windows_marker => {
+            let validated =
+                analysis.windows_supports_uefi && analysis.windows_image_bytes.is_some();
+            let explanation = if validated {
+                "Windows installer ISO with an EFI bootloader and installation image detected. Verify its official SHA-256 before writing."
+            } else {
+                "Windows files were detected, but the ISO is missing a supported EFI bootloader or install image."
+            };
+            Ok(candidate(
+                path,
+                metadata.len(),
+                ImageKind::WindowsIso,
+                validated,
+                analysis,
+                explanation,
+            ))
+        }
         Ok(analysis)
             if analysis.has_linux_marker
                 && analysis.is_hybrid
@@ -124,7 +135,155 @@ pub fn inspect_path(path: &Path) -> std::io::Result<ImageCandidate> {
             "File has an ISO extension but failed ISO 9660 structure validation.",
         )),
         Err(error) => Err(error),
+    };
+    let candidate = inspected?;
+    if candidate.kind == ImageKind::WindowsIso && candidate.validated {
+        return Ok(candidate);
     }
+    #[cfg(target_os = "linux")]
+    if let Some(analysis) = inspect_windows_iso_with_7zip(path)? {
+        return Ok(windows_candidate(path, metadata.len(), analysis));
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(analysis) =
+        crate::windows_installer::inspect_windows_iso_tree(path).map_err(std::io::Error::other)?
+    {
+        return Ok(windows_candidate(path, metadata.len(), analysis));
+    }
+    Ok(candidate)
+}
+
+#[derive(Default)]
+pub(crate) struct WindowsIsoAnalysis {
+    pub(crate) install_image_bytes: Option<u64>,
+    pub(crate) supports_uefi: bool,
+}
+
+fn windows_candidate(path: &Path, size: u64, analysis: WindowsIsoAnalysis) -> ImageCandidate {
+    let validated = analysis.supports_uefi && analysis.install_image_bytes.is_some();
+    ImageCandidate {
+        path: path.to_owned(),
+        kind: ImageKind::WindowsIso,
+        size_bytes: size,
+        validated,
+        supports_bios: false,
+        supports_uefi: analysis.supports_uefi,
+        windows_image_bytes: analysis.install_image_bytes,
+        explanation: if validated {
+            "Windows installer ISO with an EFI bootloader and installation image detected. Verify its official SHA-256 before writing.".into()
+        } else {
+            "Windows files were detected, but the ISO is missing a supported EFI bootloader or install image.".into()
+        },
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_windows_iso_with_7zip(path: &Path) -> std::io::Result<Option<WindowsIsoAnalysis>> {
+    let Some(executable) = ["7z", "7zz"]
+        .into_iter()
+        .find(|name| std::process::Command::new(name).arg("i").output().is_ok())
+    else {
+        return Ok(None);
+    };
+    let output = match std::process::Command::new(executable)
+        .arg("l")
+        .arg("-slt")
+        .arg(path)
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return Ok(None),
+    };
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let mut analysis = WindowsIsoAnalysis::default();
+    let mut entry_path = String::new();
+    let mut entry_size = None;
+    let mut entry_is_folder = false;
+    let mut saw_entry = false;
+    let finish = |analysis: &mut WindowsIsoAnalysis,
+                  entry_path: &str,
+                  entry_size: Option<u64>,
+                  entry_is_folder: bool| {
+        if !saw_7zip_archive_entry(entry_path) || entry_is_folder {
+            return;
+        }
+        let normalized = entry_path
+            .replace('\\', "/")
+            .trim_start_matches('/')
+            .to_ascii_lowercase();
+        if normalized.ends_with("efi/boot/bootx64.efi") {
+            analysis.supports_uefi = true;
+        }
+        if [
+            "sources/install.wim",
+            "sources/install.esd",
+            "sources/install.swm",
+        ]
+        .iter()
+        .any(|suffix| normalized.ends_with(suffix))
+            && let Some(size) = entry_size
+        {
+            analysis.install_image_bytes =
+                Some(analysis.install_image_bytes.unwrap_or(0).max(size));
+        }
+    };
+    for line in listing.lines() {
+        if line.is_empty() {
+            if saw_entry {
+                finish(&mut analysis, &entry_path, entry_size, entry_is_folder);
+            }
+            entry_path.clear();
+            entry_size = None;
+            entry_is_folder = false;
+            saw_entry = false;
+            continue;
+        }
+        let Some((key, value)) = line.split_once(" = ") else {
+            continue;
+        };
+        match key {
+            "Path" => {
+                entry_path = value.to_owned();
+                saw_entry = true;
+            }
+            "Size" => entry_size = value.parse().ok(),
+            "Folder" => entry_is_folder = value == "+",
+            _ => {}
+        }
+    }
+    if saw_entry {
+        finish(&mut analysis, &entry_path, entry_size, entry_is_folder);
+    }
+    if analysis.supports_uefi || analysis.install_image_bytes.is_some() {
+        Ok(Some(analysis))
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn saw_7zip_archive_entry(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with("----------")
+}
+
+pub fn sha256_path(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = File::open(path)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; 1024 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    let mut output = String::with_capacity(64);
+    for byte in digest.finalize() {
+        use std::fmt::Write;
+        let _ = write!(&mut output, "{byte:02x}");
+    }
+    Ok(output)
 }
 
 fn candidate(
@@ -140,8 +299,8 @@ fn candidate(
         kind,
         size_bytes,
         validated,
-        supports_bios: analysis.supports_bios,
-        supports_uefi: analysis.supports_uefi,
+        supports_bios: analysis.supports_bios || analysis.windows_supports_bios,
+        supports_uefi: analysis.supports_uefi || analysis.windows_supports_uefi,
         windows_image_bytes: analysis.windows_image_bytes,
         explanation: explanation.into(),
     }
@@ -220,6 +379,12 @@ fn inspect_iso(file: &mut File, file_size: u64) -> std::io::Result<IsoAnalysis> 
                 analysis.has_windows_marker = true;
                 analysis.windows_image_bytes =
                     Some(analysis.windows_image_bytes.unwrap_or(0).max(entry.size));
+            }
+            if normalized == "efi/boot/bootx64.efi" {
+                analysis.windows_supports_uefi = true;
+            }
+            if normalized == "bootmgr" {
+                analysis.windows_supports_bios = true;
             }
             if normalized == "bootmgr" || normalized == "setup.exe" {
                 analysis.has_windows_marker = true;
@@ -556,7 +721,8 @@ mod tests {
         make_synthetic_iso(&path, true);
         let candidate = inspect_path(&path).unwrap();
         assert_eq!(candidate.kind, ImageKind::WindowsIso);
-        assert!(!candidate.validated);
+        assert!(candidate.validated);
+        assert!(candidate.supports_uefi);
         assert_eq!(candidate.windows_image_bytes, Some(9));
         let _ = std::fs::remove_file(path);
     }
@@ -620,8 +786,21 @@ mod tests {
         root_dir.extend(record(20, SECTOR as u32, 2, &[0]));
         root_dir.extend(record(20, SECTOR as u32, 2, &[1]));
         if windows {
+            root_dir.extend(record(25, SECTOR as u32, 2, b"EFI"));
             root_dir.extend(record(21, SECTOR as u32, 2, b"SOURCES"));
             root_dir.extend(record(23, 7, 0, b"SETUP.EXE;1"));
+            let efi_offset = SECTOR as usize * 25;
+            let mut efi_dir = Vec::new();
+            efi_dir.extend(record(25, SECTOR as u32, 2, &[0]));
+            efi_dir.extend(record(20, SECTOR as u32, 2, &[1]));
+            efi_dir.extend(record(26, SECTOR as u32, 2, b"BOOT"));
+            bytes[efi_offset..efi_offset + efi_dir.len()].copy_from_slice(&efi_dir);
+            let boot_offset = SECTOR as usize * 26;
+            let mut boot_dir = Vec::new();
+            boot_dir.extend(record(26, SECTOR as u32, 2, &[0]));
+            boot_dir.extend(record(25, SECTOR as u32, 2, &[1]));
+            boot_dir.extend(record(27, 1, 0, b"BOOTX64.EFI;1"));
+            bytes[boot_offset..boot_offset + boot_dir.len()].copy_from_slice(&boot_dir);
             let offset = SECTOR as usize * 21;
             let mut dir = Vec::new();
             dir.extend(record(21, SECTOR as u32, 2, &[0]));

@@ -48,6 +48,11 @@ h1 { font-size: clamp(42px, 6vw, 70px); line-height: .99; letter-spacing: -.065e
 .download-state { grid-column: 1 / -1; margin: 4px 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .download-state.success { color: #16803c; }
 .download-state.error { color: #b42318; }
+.checksum-panel { margin-top: 12px; padding: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 12px; }
+.checksum-panel p { margin: 4px 0 9px; color: var(--muted); line-height: 1.5; }
+.checksum-panel a { color: #ff5a00; }
+.checksum-panel label { display: block; margin: 8px 0; font-weight: 700; }
+.checksum-panel input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 11px ui-monospace, monospace; }
 .confirmation-field { display: grid; gap: 8px; margin: 18px 0; color: var(--muted); font-size: 12px; }
 .confirmation-field input { min-height: 42px; padding: 0 12px; color: var(--ink); background: var(--soft); border: 1px solid var(--line); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }

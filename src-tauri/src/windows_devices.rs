@@ -12,7 +12,7 @@ use windows::{
             IO::DeviceIoControl,
             Ioctl::{
                 IOCTL_DISK_GET_LENGTH_INFO, IOCTL_STORAGE_GET_DEVICE_NUMBER,
-                IOCTL_STORAGE_QUERY_PROPERTY,
+                IOCTL_STORAGE_GET_HOTPLUG_INFO, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_HOTPLUG_INFO,
             },
             SystemInformation::GetSystemDirectoryW,
         },
@@ -117,8 +117,25 @@ fn inspect_physical_drive(
         return None;
     }
     let bus_type = u32_at(&bytes, 28)?;
-    let removable_media = bytes[10] != 0;
     let is_usb = bus_type == STORAGE_BUS_USB;
+    let mut hotplug_info = STORAGE_HOTPLUG_INFO {
+        Size: size_of::<STORAGE_HOTPLUG_INFO>() as u32,
+        ..Default::default()
+    };
+    let hotplug_supported = unsafe {
+        DeviceIoControl(
+            handle.0,
+            IOCTL_STORAGE_GET_HOTPLUG_INFO,
+            None,
+            0,
+            Some((&mut hotplug_info as *mut STORAGE_HOTPLUG_INFO).cast()),
+            size_of::<STORAGE_HOTPLUG_INFO>() as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .is_ok()
+        && (hotplug_info.DeviceHotplug || hotplug_info.MediaHotplug || hotplug_info.MediaRemovable);
     let model = [string_at(&bytes, 12), string_at(&bytes, 16)]
         .into_iter()
         .flatten()
@@ -167,7 +184,7 @@ fn inspect_physical_drive(
         system_disk,
         mounted_disks,
         is_usb,
-        removable_media,
+        hotplug_supported,
         serial.is_some(),
     );
     Some(BlockDevice {
@@ -195,7 +212,7 @@ fn classify_safety(
     system_disk: Option<u32>,
     mounted_disks: Option<&std::collections::HashSet<u32>>,
     is_usb: bool,
-    removable_media: bool,
+    hotplug_supported: bool,
     identity_valid: bool,
 ) -> SafetyState {
     if capacity_bytes == 0 || !identity_valid {
@@ -213,15 +230,13 @@ fn classify_safety(
         Some(_) if mounted_disks.is_none() => SafetyState::Protected {
             reason: "Could not positively inspect mounted Windows volumes".into(),
         },
-        Some(_) if mounted_disks.is_some_and(|mounted| mounted.contains(&device_number)) => {
-            SafetyState::Protected {
-                reason: "Contains a mounted Windows volume".into(),
-            }
-        }
-        Some(_) if is_usb && removable_media => SafetyState::RemovableNeedsConfirmation,
-        Some(_) => SafetyState::Protected {
+        Some(_) if !is_usb || !hotplug_supported => SafetyState::Protected {
             reason: "Device is internal or its removable status is ambiguous".into(),
         },
+        Some(_) if mounted_disks.is_some_and(|mounted| mounted.contains(&device_number)) => {
+            SafetyState::RemovableMountedNeedsConfirmation
+        }
+        Some(_) => SafetyState::RemovableNeedsConfirmation,
     }
 }
 

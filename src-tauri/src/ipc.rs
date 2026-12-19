@@ -87,11 +87,13 @@ impl From<images::ImageCandidate> for ImageDto {
             supports_bios: image.supports_bios,
             supports_uefi: image.supports_uefi,
             windows_image_bytes: image.windows_image_bytes,
-            writable: cfg!(target_os = "linux")
+            writable: cfg!(any(target_os = "linux", target_os = "windows"))
                 && image.validated
                 && matches!(
                     image.kind,
-                    images::ImageKind::LinuxHybridIso | images::ImageKind::RawImageCandidate
+                    images::ImageKind::LinuxHybridIso
+                        | images::ImageKind::RawImageCandidate
+                        | images::ImageKind::WindowsIso
                 ),
             explanation: image.explanation,
         }
@@ -137,6 +139,7 @@ pub fn plan_flash(image_path: String, target_id: String) -> Result<FlashPlanDto,
     let strategy = match plan.strategy {
         crate::planner::FlashStrategy::RawHybridIso => "raw_hybrid_iso",
         crate::planner::FlashStrategy::RawDiskImage => "raw_disk_image",
+        crate::planner::FlashStrategy::WindowsInstallerFat32 => "windows_installer_fat32",
     };
     Ok(FlashPlanDto {
         strategy: strategy.into(),
@@ -149,6 +152,28 @@ pub fn plan_flash(image_path: String, target_id: String) -> Result<FlashPlanDto,
         supports_uefi: plan.supports_uefi,
         confirmation_required: plan.confirmation_required,
     })
+}
+
+#[tauri::command]
+pub fn verify_windows_iso_sha256(path: String, expected_sha256: String) -> Result<String, String> {
+    if path.is_empty()
+        || path.len() > 4096
+        || path.chars().any(char::is_control)
+        || expected_sha256.len() != 64
+        || !expected_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("Enter a 64-character hexadecimal SHA-256 hash.".into());
+    }
+    let image_path = PathBuf::from(path);
+    let image = images::inspect_path(&image_path).map_err(|error| error.to_string())?;
+    if image.kind != images::ImageKind::WindowsIso || !image.validated {
+        return Err("Select a structurally validated Windows installer ISO first.".into());
+    }
+    let actual = images::sha256_path(&image_path).map_err(|error| error.to_string())?;
+    if actual != expected_sha256.to_ascii_lowercase() {
+        return Err(format!("SHA-256 mismatch: the ISO hash is {actual}."));
+    }
+    Ok(actual)
 }
 
 #[cfg(test)]

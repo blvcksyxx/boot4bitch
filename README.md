@@ -9,17 +9,18 @@ boot4bitch is a safety-focused desktop application for preparing bootable Linux 
 - Tauri 2 desktop shell and typed command DTOs for device inventory, image inspection, and flash planning.
 - Read-only Linux and Windows device inventory backends. Linux inventory protects mounted disks and active swap devices; Windows inventory protects the system disk and uses conservative classification.
 - ISO/raw image inspection for supported structures, including GPT validation, hybrid Linux indicators, El Torito entries, and Windows image markers.
-- A planner that selects raw writing for validated hybrid Linux ISOs and validated raw disk images. Windows ISOs are rejected because a Windows-aware creation strategy is not implemented.
+- A planner that selects raw writing for validated hybrid Linux ISOs and validated raw disk images, and FAT32 UEFI installer preparation for structurally validated Windows ISOs.
 - Official Ubuntu image catalog entries with pinned SHA-256 values, HTTPS publisher checks, resumable downloads, cancellation, and hash verification.
-- A Linux-only privileged broker for raw hybrid ISO/IMG writes. It rechecks device identity and capacity, rejects system/internal/ambiguous devices, requires an exact device-and-capacity confirmation, safely unmounts removable partitions, opens the block device exclusively, and reports success only after flush and read-back SHA-256 verification.
+- Linux and Windows privileged brokers for disk writing. Both recheck identity and capacity, reject system/internal/ambiguous devices, require an exact device-and-capacity confirmation, claim the target exclusively, support cancellation, and report success only after read-back verification. The Windows broker runs through UAC and locks/dismounts target volumes before writing.
+- Windows installer creation on Linux and Windows: prepare an MBR/FAT32 UEFI volume, extract the ISO, copy EFI/setup files, split oversized `install.wim` files, and verify copied files by SHA-256 readback. Linux requires 7-Zip and wimlib for extraction and WIM splitting; Windows uses Mount-DiskImage and DISM.
+- A local Windows ISO import flow that requires the user to compare its SHA-256 with the value on Microsoft's official download page. The app does not resolve the page's temporary download URLs or download Windows ISOs.
 - Tauri flash progress and cancellation events, with the Flash button gated on a validated image, supported strategy, safe current target, matching identity/capacity, and a current flash plan.
 - English and Russian UI catalogs, theme switching, native file selection, automatic device refresh, download status, and a flash plan preview.
-- Green native Linux/Windows Rust and desktop builds, frontend checks, and disposable QEMU USB bootability tests for both supported Linux raw writing strategies.
+- Native Linux/Windows Rust and desktop CI, frontend checks, and disposable QEMU tests for Linux raw writing and Windows installer UEFI media preparation. The Windows QEMU test exercises the generated FAT32 media and fallback EFI path with a test loader; it does not boot Windows Setup itself.
 
 ## Release blockers
 
-- Windows has no privileged writer or installer media strategy yet; Windows ISO creation, including `install.wim` splitting, is rejected.
-- The Windows 11 page publishes language-specific SHA-256 values and short-lived download links. Automated downloading is not wired because Microsoft's link generation requires its live page session and attestation flow; boot4bitch does not invent a static URL.
+- Microsoft requires the user to obtain the ISO from its official page. boot4bitch deliberately does not automate resolution of session-generated, temporary URLs; import the ISO and verify it against the official SHA-256 shown there.
 - The root `PKGBUILD` and `packaging/arch/.SRCINFO` prepare the `boot4bitch-git` AUR package; publication to the AUR remains pending.
 - Physical USB tests have not been performed. They require explicit authorization and suitable disposable hardware.
 
@@ -43,6 +44,13 @@ The QEMU smoke test additionally requires `qemu-system-x86_64`, `ripgrep`, GRUB 
 
 ```sh
 tools/qemu-boot-smoke.sh
+```
+
+The Windows installer media smoke test requires `7z`, `xorriso`, QEMU, OVMF, and the `x86_64-unknown-uefi` Rust target. It creates a synthetic installer ISO and a disposable file-backed USB image:
+
+```sh
+rustup target add x86_64-unknown-uefi
+tools/qemu-windows-installer-smoke.sh
 ```
 
 It writes only a regular virtual disk image under the ignored `work/` directory. Do not run destructive operations against a physical disk without explicit authorization.
